@@ -10,7 +10,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <!-- TP5-01: cobertura con Coverlet (formato OpenCover para SonarCloud) -->
+    <PackageReference Include="coverlet.collector" Version="6.0.4">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="coverlet.msbuild" Version="6.0.4">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
     <!-- FluentAssertions 7.x: última línea con licencia Apache 2.0 (la 8.x requiere licencia comercial) -->
     <PackageReference Include="FluentAssertions" Version="7.2.0" />
     <!-- Mvc.Testing alineado con ASP.NET Core 8 (net8.0) -->
