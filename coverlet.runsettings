@@ -8,7 +8,7 @@
           <Format>opencover</Format>
           <Exclude>[Dsw2025Tpi.*Tests]*,[xunit.*]*</Exclude>
           <ExcludeByFile>**/Migrations/*.cs</ExcludeByFile>
-          <ExcludeByAttribute>Obsolete,GeneratedCodeAttribute,CompilerGeneratedAttribute</ExcludeByAttribute>
+          <ExcludeByAttribute>Obsolete,GeneratedCodeAttribute</ExcludeByAttribute>
           <SkipAutoProps>true</SkipAutoProps>
         </Configuration>
       </DataCollector>
