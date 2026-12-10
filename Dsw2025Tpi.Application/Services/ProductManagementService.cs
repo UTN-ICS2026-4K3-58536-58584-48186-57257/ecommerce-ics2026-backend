@@ -1,20 +1,19 @@
-ï»¿using Dsw2025Tpi.Application.Dtos;
-using Dsw2025Tpi.Application.Services.Interfaces;
-using Dsw2025Tpi.Application.Exceptions;
 using Dsw2025Tpi.Application.Constants;
+using Dsw2025Tpi.Application.Dtos;
+using Dsw2025Tpi.Application.Exceptions;
+using Dsw2025Tpi.Application.Services.Interfaces;
 using Dsw2025Tpi.Domain.Entities;
-using Microsoft.EntityFrameworkCore;
-
+using Dsw2025Tpi.Domain.Interfaces;
 
 namespace Dsw2025Tpi.Application.Services;
 
 public class ProductManagementService : IProductManagementService
 {
-    private readonly Dsw2025TpiContext _context;
+    private readonly IProductRepository _repository;
 
-    public ProductManagementService(Dsw2025TpiContext context)
+    public ProductManagementService(IProductRepository repository)
     {
-        _context = context;
+        _repository = repository;
     }
 
     // Crear productos
@@ -32,7 +31,7 @@ public class ProductManagementService : IProductManagementService
         if (request.StockQuantity < 0)
             throw new BusinessException(ErrorMessages.StockCannotBeNegative);
 
-        var exists = await _context.Products.AnyAsync(p => p.Sku == request.Sku);
+        var exists = await _repository.ExistsBySkuAsync(request.Sku);
         if (exists)
             throw new BusinessException(ErrorMessages.SkuAlreadyExists);
 
@@ -48,98 +47,66 @@ public class ProductManagementService : IProductManagementService
             IsActive = true
         };
 
-        _context.Products.Add(product);
-        await _context.SaveChangesAsync();
+        await _repository.AddAsync(product);
 
-        return new ProductModel.ProductResponse(
-            product.Id,
-            product.Sku,
-            product.InternalCode,
-            product.Name,
-            product.Description,
-            product.CurrentUnitPrice,
-            product.StockQuantity,
-            product.IsActive
-        );
+        return ToResponse(product);
     }
 
-    // Obtener todos los productos
+    // Obtener todos los productos (endpoint público: solo activos)
     public async Task<PagedResult<ProductModel.ProductResponse>> GetAllProductsAsync(
-      string? searchTerm,
-      string? status,
-      int pageNumber,
-      int pageSize)
+        string? searchTerm,
+        string? status,
+        int pageNumber,
+        int pageSize)
     {
-        var query = _context.Products.AsQueryable();
-
-        if (!string.IsNullOrWhiteSpace(searchTerm))
-        {
-            query = query.Where(p => p.Name.Contains(searchTerm) || p.Sku.Contains(searchTerm));
-        }
-
-        if (!string.IsNullOrWhiteSpace(status) && status != "all")
-        {
-            bool isActive = status.ToLower() == "enabled";
-            query = query.Where(p => p.IsActive == isActive);
-        }
-
-        var total = await query.CountAsync();
-        var items = await query
-            .Skip((pageNumber - 1) * pageSize)
-            .Take(pageSize)
-            .Select(p => new ProductModel.ProductResponse(
-                    p.Id,
-                    p.Sku,
-                    p.InternalCode,
-                    p.Name,
-                    p.Description,
-                    p.CurrentUnitPrice,
-                    p.StockQuantity,
-                    p.IsActive
-            ))
-            .ToListAsync();
-
-        return new PagedResult<ProductModel.ProductResponse>
-        {
-            Total = total,
-            Items = items
-        };
+        // El endpoint público nunca muestra inactivos, sin importar el status recibido
+        return await GetPagedAsync(searchTerm, "enabled", pageNumber, pageSize);
     }
 
-    // Obtener todos los productos admini
+    // Obtener todos los productos admin
     public async Task<PagedResult<ProductModel.ProductResponse>> GetAllProductsAdminAsync(ProductModel.FilterProduct filter)
     {
-        var query = _context.Products.AsQueryable();
+        return await GetPagedAsync(
+            filter.Search,
+            filter.Status,
+            filter.PageNumber ?? 1,
+            filter.PageSize ?? 10);
+    }
 
-        if (!string.IsNullOrWhiteSpace(filter.Search))
+    // Filtrado por estado, búsqueda y paginación
+    private async Task<PagedResult<ProductModel.ProductResponse>> GetPagedAsync(
+        string? searchTerm, string? status, int pageNumber, int pageSize)
+    {
+        var products = (await _repository.GetAllAsync()).AsEnumerable();
+
+        // Filtro por estado
+        if (!string.IsNullOrWhiteSpace(status) && status != "all")
         {
-            query = query.Where(p =>
-                p.Name.Contains(filter.Search) ||
-                p.Sku.Contains(filter.Search));
+            var isActive = status.ToLower() == "enabled";
+            products = products.Where(p => p.IsActive == isActive);
         }
 
-        if (!string.IsNullOrWhiteSpace(filter.Status) && filter.Status != "all")
+        // Búsqueda por nombre, SKU o código interno, sin distinguir mayúsculas
+        if (!string.IsNullOrWhiteSpace(searchTerm))
         {
-            bool isActive = filter.Status.ToLower() == "enabled";
-            query = query.Where(p => p.IsActive == isActive);
+            var term = searchTerm.Trim();
+            products = products.Where(p =>
+                (p.Name ?? "").Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                (p.Sku ?? "").Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                (p.InternalCode ?? "").Contains(term, StringComparison.OrdinalIgnoreCase));
         }
 
-        var total = await query.CountAsync();
+        var total = products.Count();
 
-        var items = await query
-            .Skip(((filter.PageNumber ?? 1) - 1) * (filter.PageSize ?? 10))
-            .Take(filter.PageSize ?? 10)
-            .Select(p => new ProductModel.ProductResponse(
-                p.Id,
-                p.Sku,
-                p.InternalCode,
-                p.Name,
-                p.Description,
-                p.CurrentUnitPrice,
-                p.StockQuantity,
-                p.IsActive
-            ))
-            .ToListAsync();
+        // Paginación
+        var page = Math.Max(pageNumber, 1);
+        var size = Math.Max(pageSize, 1);
+
+        var items = products
+            .Skip((page - 1) * size)
+            .Take(size)
+            .Select(ToResponse)
+            .ToList();
 
         return new PagedResult<ProductModel.ProductResponse>
         {
@@ -147,32 +114,21 @@ public class ProductManagementService : IProductManagementService
             Items = items
         };
     }
-
-
 
     // Obtener producto por ID
     public async Task<ProductModel.ProductResponse> GetProductByIdAsync(Guid id)
     {
-        var product = await _context.Products.FirstOrDefaultAsync(p => p.Id == id && p.IsActive);
-        if (product == null)
+        var product = await _repository.GetByIdAsync(id);
+        if (product == null || !product.IsActive)
             throw new KeyNotFoundException(ErrorMessages.ProductNotFound);
 
-        return new ProductModel.ProductResponse(
-            product.Id,
-            product.Sku,
-            product.InternalCode,
-            product.Name,
-            product.Description,
-            product.CurrentUnitPrice,
-            product.StockQuantity,
-            product.IsActive
-        );
+        return ToResponse(product);
     }
 
     // Actualizar un producto
     public async Task<ProductModel.ProductResponse> UpdateProductAsync(Guid id, ProductModel.ProductRequest request)
     {
-        var exists = await _context.Products.AnyAsync(p => p.Sku == request.Sku && p.Id != id);
+        var exists = await _repository.ExistsBySkuAsync(request.Sku, id);
         if (exists)
             throw new BusinessException(ErrorMessages.SkuAlreadyExists);
 
@@ -188,7 +144,7 @@ public class ProductManagementService : IProductManagementService
         if (request.StockQuantity < 0)
             throw new BusinessException(ErrorMessages.StockCannotBeNegative);
 
-        var product = await _context.Products.FindAsync(id);
+        var product = await _repository.GetByIdAsync(id);
         if (product == null || !product.IsActive)
             throw new KeyNotFoundException(ErrorMessages.ProductNotFound);
 
@@ -199,9 +155,24 @@ public class ProductManagementService : IProductManagementService
         product.CurrentUnitPrice = request.CurrentUnitPrice;
         product.StockQuantity = request.StockQuantity;
 
-        await _context.SaveChangesAsync();
+        await _repository.UpdateAsync(product);
 
-        return new ProductModel.ProductResponse(
+        return ToResponse(product);
+    }
+
+    // Inhabilitar un producto
+    public async Task DisableProductAsync(Guid id)
+    {
+        var product = await _repository.GetByIdAsync(id);
+        if (product == null)
+            throw new KeyNotFoundException(ErrorMessages.ProductNotFound);
+
+        product.IsActive = false;
+        await _repository.UpdateAsync(product);
+    }
+
+    private static ProductModel.ProductResponse ToResponse(Product product) =>
+        new(
             product.Id,
             product.Sku,
             product.InternalCode,
@@ -209,18 +180,5 @@ public class ProductManagementService : IProductManagementService
             product.Description,
             product.CurrentUnitPrice,
             product.StockQuantity,
-            product.IsActive
-        );
-    }
-
-    // Inhabilitar un producto
-    public async Task DisableProductAsync(Guid id)
-    {
-        var product = await _context.Products.FindAsync(id);
-        if (product == null)
-            throw new KeyNotFoundException(ErrorMessages.ProductNotFound);
-
-        product.IsActive = false;
-        await _context.SaveChangesAsync();
-    }
+            product.IsActive);
 }
